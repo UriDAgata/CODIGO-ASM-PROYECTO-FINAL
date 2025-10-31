@@ -1,0 +1,137 @@
+;=====================================================
+; PWM SIMPLE con UMBRAL
+; PIC16F887 - 4MHz
+; Motor: CCP1, Potenciómetro: RA0
+;=====================================================
+
+    LIST P=16F887
+    #INCLUDE <P16F887.INC>
+    
+;-----------------------------------------------------
+; CONFIGURACIÓN
+;-----------------------------------------------------
+    __CONFIG _CONFIG1, (_CP_OFF & _WDT_OFF & _PWRTE_ON & _INTOSC & _LVP_OFF)
+    __CONFIG _CONFIG2, _BOR21V
+
+;-----------------------------------------------------
+; VARIABLES
+;-----------------------------------------------------
+    CBLOCK 0x20
+        ADC_VAL
+        CONTADOR
+        DELAY_TEMP
+    ENDC
+
+;-----------------------------------------------------
+; VECTOR DE RESET
+;-----------------------------------------------------
+    ORG 0x0000
+    GOTO INICIO
+
+;-----------------------------------------------------
+; PROGRAMA PRINCIPAL
+;-----------------------------------------------------
+INICIO:
+    ; Limpiar puertos
+    CLRF    PORTA
+    CLRF    PORTB
+    CLRF    PORTC 
+    
+    ; Configurar TRIS - banco 1
+    BANKSEL TRISA
+    MOVLW   b'00000001'     ; RA0 entrada
+    MOVWF   TRISA
+    CLRF    TRISB
+    CLRF    TRISC           ; Puerto C salida (RC2 -> CCP1)
+    
+    ; Configurar ANSEL - banco 3
+    BANKSEL ANSEL
+    MOVLW   b'00000001'     ; AN0 analógico
+    MOVWF   ANSEL
+    CLRF    ANSELH
+    
+    ; Configurar ADC - banco 1
+    BANKSEL ADCON1
+    MOVLW   b'00000000'     ; Justificado a la izquierda
+    MOVWF   ADCON1
+    
+    ; Configurar ADC - banco 0
+    BANKSEL ADCON0
+    MOVLW   b'10000001'     ; ADC ON, Fosc/32, canal AN0
+    MOVWF   ADCON0
+    
+    ; Configurar PWM CCP1 (Motor)
+    BANKSEL PR2
+    MOVLW   .249            ; Periodo PWM para 4MHz
+    MOVWF   PR2
+
+    BANKSEL CCP1CON
+    MOVLW   b'00001100'     ; Modo PWM en CCP1
+    MOVWF   CCP1CON
+
+    BANKSEL T2CON
+    MOVLW   b'00000101'     ; Timer2 ON, prescaler 4
+    MOVWF   T2CON
+
+;-----------------------------------------------------
+; LOOP PRINCIPAL
+;-----------------------------------------------------
+MAIN:
+    ; Leer potenciómetro AN0
+    BANKSEL ADCON0
+    BSF     ADCON0, GO_DONE
+ESPERA_ADC:
+    BTFSC   ADCON0, GO_DONE
+    GOTO    ESPERA_ADC
+
+    ; Resultado del ADC (8 bits más significativos)
+    MOVF    ADRESH, W
+    BANKSEL ADC_VAL
+    MOVWF   ADC_VAL
+
+    ;-------------------------------------------------
+    ; APLICAR UMBRAL
+    ;-------------------------------------------------
+    MOVLW   .30              ; <<< UMBRAL = 30 (ajustable)
+    SUBWF   ADC_VAL, W       ; W = ADC_VAL - 30
+    BTFSS   STATUS, C        ; Si resultado < 0 → debajo del umbral
+    GOTO    MOTOR_OFF        ; Apagar motor
+
+MOTOR_ON:
+    ; PWM = valor del potenciómetro
+    MOVF    ADC_VAL, W
+    BANKSEL CCPR1L
+    MOVWF   CCPR1L
+    GOTO    CONTINUAR
+
+MOTOR_OFF:
+    ; PWM = 0 (motor apagado)
+    CLRF    CCPR1L
+
+CONTINUAR:
+    ; Pequeño retardo
+    CALL    DELAY_GRANDE
+    GOTO    MAIN
+
+;-----------------------------------------------------
+; DELAYS
+;-----------------------------------------------------
+DELAY_GRANDE:
+    MOVLW   .10
+    MOVWF   CONTADOR
+DELAY_EXT:
+    CALL    DELAY_PEQ
+    DECFSZ  CONTADOR, F
+    GOTO    DELAY_EXT
+    RETURN
+
+DELAY_PEQ:
+    MOVLW   .100
+    MOVWF   DELAY_TEMP
+DELAY_LOOP:
+    DECFSZ  DELAY_TEMP, F
+    GOTO    DELAY_LOOP
+    RETURN
+
+;-----------------------------------------------------
+    END
